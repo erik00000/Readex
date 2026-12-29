@@ -9,6 +9,16 @@ export function onlineSourceName(source: OnlineSourceId): string {
   return ONLINE_SOURCES.find((item) => item.id === source)?.name ?? source
 }
 
+export function onlineSearchUrl(source: OnlineSourceId, query: string): string {
+  const provider = ONLINE_SOURCES.find((item) => item.id === source)
+  if (!provider) throw new Error('不支持的书源')
+  if (typeof query !== 'string' || query.length > 200) throw new Error('搜索内容过长')
+  if (!query.trim()) return provider.url
+  const url = new URL(source === 'biquge' ? '/search/' : '/bsearch', provider.url)
+  url.searchParams.set(source === 'biquge' ? 'searchkey' : 'q', query.trim())
+  return url.href
+}
+
 /** Only the two configured providers can be requested by the main process. */
 export function onlineUrl(value: string, base?: string): URL {
   const url = new URL(value, base)

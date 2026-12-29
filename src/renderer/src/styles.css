@@ -5001,7 +5001,9 @@ button:disabled {
 .online-source-tabs, .online-search, .online-list-heading, .online-reader-bar, .online-page-nav, .online-chapter-nav {
   display: flex; align-items: center; gap: 12px;
 }
-.online-source-tabs { margin: 20px 0 16px; }
+.online-source-tabs { margin: 20px 0 16px; flex-wrap: wrap; }
+.online-source-tabs label { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--text-muted); }
+.online-source-tabs input { accent-color: var(--accent); }
 .online-source-tabs .active { color: var(--accent-strong); border-color: var(--accent); background: var(--accent-soft); }
 .online-search { margin-bottom: 20px; }
 .online-search .search-field { flex: 1; }
@@ -5073,7 +5075,6 @@ button:disabled {
 .phone-reader-mode .theme-options { gap: 6px; }
 .phone-reader-mode .color-row { flex-wrap: wrap; gap: 10px; }
 .phone-reader-mode .library-view { padding: 20px 14px; }
-.phone-reader-mode .online-source-tabs { flex-wrap: wrap; }
 .phone-reader-mode .online-search { flex-wrap: wrap; }
 .phone-reader-mode .online-search .search-field { min-width: 0; flex-basis: 100%; }
 .phone-reader-mode .online-book-grid { grid-template-columns: 1fr; }

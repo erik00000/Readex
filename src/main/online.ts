@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { load } from 'cheerio'
 import type { BookRecord, OnlineBookPreview, OnlineCatalog, OnlineDiscovery, OnlineChapter, OnlineChapterLink, OnlineSourceId } from '../shared/types'
-import { ONLINE_SOURCES, onlineBookUrl, onlineSource, onlineUrl } from '../shared/online'
+import { onlineBookUrl, onlineSearchUrl, onlineSource, onlineUrl } from '../shared/online'
 import { ReadexStorage, readJson, writeJsonAtomic } from './storage'
 
 export type OnlineFetch = (url: string, options?: { body?: string; referer?: string }) => Promise<string>
@@ -10,10 +10,24 @@ const hash = (value: string): string => createHash('sha256').update(value).diges
 const clean = (value: string): string => value.replace(/\s+/g, ' ').trim()
 const escape = (value: string): string => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
+// ixdzs sends a real search page with HTTP 404 for a query with no hits.
+// Do not turn a missing route, a deleted book or a verification page into zero books.
+export function isEmptyIxdzsSearch(html: string, url: URL): boolean {
+  const keyword = url.searchParams.get('q')?.trim()
+  if (url.origin !== 'https://ixdzs8.com' || url.pathname !== '/bsearch' || !keyword) return false
+  const $ = load(html)
+  const list = $('main ul.u-list')
+  return $('title').text().trim().startsWith(keyword + '_搜索') &&
+    $('.page-n').text().trim() === '搜索结果' && list.length === 1 && !list.children().length && !list.text().trim()
+}
+
 export function parseOnlineBooks(html: string, pageUrl: string): OnlineBookPreview[] {
   const $ = load(html)
   const found = new Map<string, OnlineBookPreview>()
-  $('a[href]').each((_, el) => {
+  const isSearch = new URL(pageUrl).pathname === '/bsearch'
+  const list = isSearch ? $('main ul.u-list') : null
+  const links = list?.length ? list.find('a[href]') : $('a[href]')
+  links.each((_, el) => {
     const a = $(el)
     const href = a.attr('href') ?? ''
     if (!/^(?:https?:\/\/[^/]+)?\/(?:read\/\d+\/?|book\/\d+\.html)$/.test(href)) return
@@ -24,7 +38,7 @@ export function parseOnlineBooks(html: string, pageUrl: string): OnlineBookPrevi
     if (found.has(url)) return
     const parent = a.closest('li, .item, .bookbox, .novelslist2, tr')
     const author = clean(parent.find('.bauthor, .s3, .author').first().text()).replace(/^作者[：: ]+/, '')
-    const description = clean(parent.find('.intro, .description, .desc, p').first().text()).slice(0, 240)
+    const description = clean(parent.find('.intro, .description, .desc, .l-p2').first().text() || parent.find('p').first().text()).slice(0, 240)
     found.set(url, { source: onlineSource(url), url, title, author, description })
   })
   return [...found.values()].slice(0, 80)
@@ -95,25 +109,25 @@ export class OnlineLibrary {
   constructor(private storage: ReadexStorage, private fetchHtml: OnlineFetch) {}
 
   async discover(source: OnlineSourceId, query = ''): Promise<OnlineDiscovery> {
-    const provider = ONLINE_SOURCES.find((s) => s.id === source)
-    if (!provider) throw new Error('不支持的书源')
-    if (typeof query !== 'string' || query.length > 200) throw new Error('搜索内容过长')
-    const url = new URL(query.trim() ? (source === 'biquge' ? '/search/' : '/bsearch') : '/', provider.url)
-    if (query.trim()) url.searchParams.set(source === 'biquge' ? 'searchkey' : 'q', query.trim())
-    const html = await this.fetchHtml(url.href)
-    const books = parseOnlineBooks(html, url.href)
+    const url = onlineSearchUrl(source, query)
+    const html = await this.fetchHtml(url)
+    const books = parseOnlineBooks(html, url)
     // Some providers redirect a unique search result straight to its detail page.
     if (!books.length && /og:novel:book_name/.test(html)) {
       const $ = load(html)
       const target = $('meta[property="og:novel:read_url"]').attr('content')
-      if (target) return { books: [parseOnlineMetadata(html, onlineUrl(target, provider.url).href)] }
+      if (target) return { books: [parseOnlineMetadata(html, onlineUrl(target, url).href)] }
     }
     if (!books.length && /Forbidden|验证码|驗證碼|Just a moment|<title>Loading/i.test(html)) throw new Error('网站暂时无法访问，请稍后重试或在浏览器打开原站')
-    if (!books.length && query.trim() && source === 'biquge') {
-      const recommended = parseOnlineBooks(await this.fetchHtml(provider.url), provider.url)
+    if (!books.length && query.trim() && source === 'biquge' && /找不到|未找到|沒有找到|没有找到|empty-title/.test(html)) {
+      const home = onlineSearchUrl(source, '')
+      const recommended = await this.fetchHtml(home).then((page) => parseOnlineBooks(page, home)).catch(() => [])
       const keyword = query.trim().toLocaleLowerCase()
       const matches = recommended.filter((book) => `${book.title} ${book.author}`.toLocaleLowerCase().includes(keyword))
-      return { books: matches, notice: matches.length ? '原站搜索未返回结果，以下是首页推荐中匹配的书籍。其他书籍可粘贴链接打开。' : '原站搜索未返回匹配结果，请粘贴书籍链接打开，或在浏览器查看原站。' }
+      return { books: matches, notice: matches.length ? '以下书籍来自首页推荐，书名或作者与关键词匹配。' : undefined }
+    }
+    if (!books.length && !isEmptyIxdzsSearch(html, new URL(url))) {
+      throw new Error('未能识别书源返回的页面，请稍后重试或打开原站')
     }
     return { books }
   }

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { OnlineLibrary, parseOnlineBooks, parseOnlineChapter, parseOnlineMetadata, parseOnlineToc } from '../../src/main/online'
-import { onlineBookUrl, onlineUrl } from '../../src/shared/online'
+import { isEmptyIxdzsSearch, OnlineLibrary, parseOnlineBooks, parseOnlineChapter, parseOnlineMetadata, parseOnlineToc } from '../../src/main/online'
+import { onlineBookUrl, onlineSearchUrl, onlineUrl } from '../../src/shared/online'
 import type { BookRecord } from '../../src/shared/types'
 import { ReadexStorage } from '../../src/main/storage'
 
@@ -68,6 +68,38 @@ describe('online source parsing', () => {
 })
 
 describe('online chapter service', () => {
+  it('recognizes only the empty ixdzs search template, not arbitrary HTTP 404 pages', async () => {
+    const query = '海边旅行日记'
+    const empty = `<title>${query}_搜索下载-爱下电子书</title><div class="page-n">搜索结果</div><main><ul class="u-list">  </ul></main>`
+    const url = new URL(onlineSearchUrl('ixdzs', query))
+    expect(isEmptyIxdzsSearch(empty, url)).toBe(true)
+    expect(isEmptyIxdzsSearch('<h1>404 Not Found</h1>', url)).toBe(false)
+    expect(isEmptyIxdzsSearch(empty, new URL(ixdzs))).toBe(false)
+    expect(isEmptyIxdzsSearch(empty, new URL(onlineSearchUrl('ixdzs', '另一部书')))).toBe(false)
+    expect(isEmptyIxdzsSearch(empty.replace('  </ul>', '<li>站点维护</li></ul>'), url)).toBe(false)
+    const service = await library(async () => empty)
+    await expect(service.discover('ixdzs', query)).resolves.toEqual({ books: [] })
+    await expect(service.discover('ixdzs')).rejects.toThrow('未能识别')
+  })
+
+  it('encodes the original search and selects actual result cards, not footer links', async () => {
+    const query = '书名 & 作者+1'
+    const fetcher = vi.fn(async (_url: string) => '<main><ul class="u-list"><li><a href="/read/456/">书名</a><p class="l-p1"><span class="bauthor">作者</span></p><p class="l-p2">内容简介</p></li></ul></main><a href="/read/987/">热门推荐</a>')
+    const service = await library(fetcher)
+    const result = await service.discover('ixdzs', ' ' + query + ' ')
+    expect(new URL(fetcher.mock.calls[0][0]).searchParams.get('q')).toBe(query)
+    expect(new URL(onlineSearchUrl('biquge', query)).searchParams.get('searchkey')).toBe(query)
+    expect(result.books).toEqual([{ title: '书名', author: '作者', description: '内容简介', source: 'ixdzs', url: ixdzs }])
+  })
+
+  it('keeps verification, unavailable and unexpected pages distinct from empty searches', async () => {
+    for (const html of ['<title>Just a moment...</title>', '<p>暂时无法访问</p>']) {
+      const service = await library(async () => html)
+      await expect(service.discover('biquge', '书名')).rejects.toThrow()
+      await expect(service.discover('ixdzs', '书名')).rejects.toThrow()
+    }
+  })
+
   it('labels the homepage fallback when the provider search returns no matches', async () => {
     const service = await library(async (url) => url.includes('/search/') ? '<div>找不到</div>' : '<li><a href="/book/123.html">测试小说</a></li>')
     const result = await service.discover('biquge', '测试')

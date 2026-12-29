@@ -1,7 +1,7 @@
 import { BrowserWindow, session, type Session } from 'electron'
 import { onlineUrl } from '../shared/online'
 import { decodeTextBuffer } from './text'
-import type { OnlineFetch } from './online'
+import { isEmptyIxdzsSearch, type OnlineFetch } from './online'
 
 let isolated: Session | undefined
 function onlineSession(): Session {
@@ -41,7 +41,13 @@ export const fetchOnlineHtml: OnlineFetch = async (input, options = {}) => {
         url = onlineUrl(location, url).href
         continue
       }
-      if (!response.ok) throw new Error(`网站返回 HTTP ${response.status}，请稍后重试`)
+      const target = new URL(url)
+      const possibleEmptySearch = response.status === 404 && !options.body &&
+        target.origin === 'https://ixdzs8.com' && target.pathname === '/bsearch' && target.searchParams.has('q')
+      if (!response.ok && !possibleEmptySearch) {
+        if (response.status === 403) throw new Error('书源拒绝了访问（HTTP 403）')
+        throw new Error(`网站返回 HTTP ${response.status}，请稍后重试`)
+      }
       const reader = response.body?.getReader()
       if (!reader) throw new Error('网站返回空内容')
       const chunks: Buffer[] = []
@@ -59,6 +65,7 @@ export const fetchOnlineHtml: OnlineFetch = async (input, options = {}) => {
       let html: string
       try { html = charset ? new TextDecoder(charset).decode(bytes) : decodeTextBuffer(bytes) }
       catch { html = decodeTextBuffer(bytes) }
+      if (possibleEmptySearch && !isEmptyIxdzsSearch(html, target)) throw new Error('书源页面不存在（HTTP 404）')
       if (!options.body && /<title>Loading\.\.\.<\/title>/i.test(html)) return await renderCookieCheck(url)
       return html
     }
